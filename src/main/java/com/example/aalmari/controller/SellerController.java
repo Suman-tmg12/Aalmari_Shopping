@@ -33,6 +33,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import com.example.aalmari.service.OrderService;
+import com.example.aalmari.service.NotificationService;
 import com.example.aalmari.service.CryptoService;
 import com.example.aalmari.util.MaskUtil;
 import org.slf4j.Logger;
@@ -51,6 +52,7 @@ public class SellerController {
     private final StoreFollowRepository storeFollowRepository;
     private final StoreMessageRepository storeMessageRepository;
     private final CryptoService cryptoService;
+    private final NotificationService notificationService;
 
     public SellerController(S3Service s3Service,
                             SellerDocumentationRepository sellerDocumentationRepository,
@@ -61,7 +63,8 @@ public class SellerController {
                             ProductReviewRepository productReviewRepository,
                             StoreFollowRepository storeFollowRepository,
                             StoreMessageRepository storeMessageRepository,
-                            CryptoService cryptoService) {
+                            CryptoService cryptoService,
+                            NotificationService notificationService) {
         this.s3Service = s3Service;
         this.sellerDocumentationRepository = sellerDocumentationRepository;
         this.sellerProductRepository = sellerProductRepository;
@@ -72,6 +75,7 @@ public class SellerController {
         this.storeFollowRepository = storeFollowRepository;
         this.storeMessageRepository = storeMessageRepository;
         this.cryptoService = cryptoService;
+        this.notificationService = notificationService;
     }
 
     // S3 Bucket URL - Replace with your actual bucket URL
@@ -169,7 +173,14 @@ public class SellerController {
         doc.setStatus("pending");
         doc.setRejectionReason(null);
 
-        sellerDocumentationRepository.save(doc);
+        SellerDocumentation saved = sellerDocumentationRepository.save(doc);
+
+        notificationService.emit(
+                1L, "ADMIN", userId, "KYC", "SELLER_KYC_SUBMITTED", "SELLER_KYC", saved.getId(),
+                "KYC:submitted:" + saved.getId(), "KYC:submitted:" + saved.getId(),
+                "New seller KYC submitted",
+                "Seller " + storeName.trim() + " submitted a KYC application for review.",
+                "http://localhost:8000/", null, 60);
 
         return "redirect:/SellerDashboard";
     }

@@ -36,6 +36,9 @@ public class SellerFinance {
     public String nextPayoutDate;     // "Dec 5"
     public String currentPeriodStatus = "PENDING";
     public String currentPeriodReference = "";
+    public long currentPeriodPendingGross;
+    public long currentPeriodPendingCommission;
+    public long currentPeriodPendingNet;
     public List<Earn> earnings = new ArrayList<>();
     public List<Payout> payouts = new ArrayList<>();
 

@@ -10,6 +10,8 @@
     var list = document.getElementById('notificationList');
     var markAll = document.getElementById('notificationMarkAll');
     var loading = false;
+    var nextCursor = null;
+    var unreadOnly = false;
 
     function setBadge(count) {
         var unread = Number(count) || 0;
@@ -37,9 +39,11 @@
         list.appendChild(state);
     }
 
-    function render(feed) {
+    function render(feed, append) {
         setBadge(feed.unreadCount);
-        list.replaceChildren();
+        if (!append) list.replaceChildren();
+        var loadMore = document.getElementById('notificationLoadMore');
+        if (loadMore) loadMore.hidden = !feed.hasMore;
         if (!feed.items || feed.items.length === 0) {
             showState('You’re all caught up. New order updates will appear here.');
             return;
@@ -67,28 +71,30 @@
         });
     }
 
-    async function loadNotifications() {
+    async function loadNotifications(reset) {
         if (loading) return;
         loading = true;
+        if (reset) { nextCursor = null; list.replaceChildren(); }
         try {
-            var response = await fetch(apiUrl, {
-                credentials: 'same-origin',
-                headers: { Accept: 'application/json' }
+            var params = new URLSearchParams({ role: 'CUSTOMER', unreadOnly: String(unreadOnly), limit: '20' });
+            if (!reset && nextCursor) params.set('cursor', nextCursor);
+            var response = await fetch(apiUrl + '?' + params.toString(), {
+                credentials: 'same-origin', headers: { Accept: 'application/json' }
             });
             if (!response.ok) throw new Error('Could not load notifications.');
-            render(await response.json());
+            var feed = await response.json();
+            nextCursor = feed.nextCursor;
+            render(feed, !reset);
         } catch (error) {
             showState(error.message || 'Could not load notifications.', true);
-        } finally {
-            loading = false;
-        }
+        } finally { loading = false; }
     }
 
     async function markReadAndNavigate(event) {
         event.preventDefault();
         var link = event.currentTarget;
         try {
-            var response = await fetch(apiUrl + '/' + encodeURIComponent(link.dataset.notificationId) + '/read', {
+            var response = await fetch(apiUrl + '/' + encodeURIComponent(link.dataset.notificationId) + '/read?role=CUSTOMER', {
                 method: 'POST',
                 credentials: 'same-origin'
             });
@@ -103,18 +109,18 @@
         var open = panel.hidden;
         panel.hidden = !open;
         trigger.setAttribute('aria-expanded', String(open));
-        if (open) loadNotifications();
+        if (open) loadNotifications(true);
     });
 
     markAll.addEventListener('click', async function () {
         markAll.disabled = true;
         try {
-            var response = await fetch(apiUrl + '/read-all', {
+            var response = await fetch(apiUrl + '/read-all?role=CUSTOMER', {
                 method: 'POST',
                 credentials: 'same-origin'
             });
             if (!response.ok) throw new Error('Could not mark notifications as read.');
-            await loadNotifications();
+            await loadNotifications(true);
         } catch (error) {
             showState(error.message || 'Could not update notifications.', true);
         }
@@ -135,6 +141,17 @@
         }
     });
 
-    loadNotifications();
-    window.setInterval(loadNotifications, 60000);
+    var loadMore = document.getElementById('notificationLoadMore');
+    if (loadMore) loadMore.addEventListener('click', function () { loadNotifications(false); });
+    var filters = document.getElementById('notificationFilters');
+    if (filters) filters.addEventListener('click', function (event) {
+        var button = event.target.closest('button[data-filter]');
+        if (!button) return;
+        filters.querySelectorAll('button').forEach(function (item) { item.classList.toggle('active', item === button); });
+        unreadOnly = button.dataset.filter === 'unread';
+        loadNotifications(true);
+    });
+
+    loadNotifications(true);
+    window.setInterval(function () { loadNotifications(true); }, 60000);
 })();

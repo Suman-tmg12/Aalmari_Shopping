@@ -7,6 +7,7 @@ import com.example.aalmari.dto.OrderLineCard;
 import com.example.aalmari.model.Address;
 import com.example.aalmari.model.Order;
 import com.example.aalmari.model.OrderItem;
+import com.example.aalmari.model.PayoutSettlement;
 import com.example.aalmari.model.SellerProduct;
 import com.example.aalmari.model.User;
 import com.example.aalmari.repository.AddressRepository;
@@ -20,6 +21,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -85,6 +87,8 @@ public class OrderService {
     private final AddressRepository addressRepository;
     private final PayoutSettlementRepository payoutSettlementRepository;
     private final CustomerNotificationService notificationService;
+    private final NotificationService adminNotifications;
+    private final JdbcTemplate jdbcTemplate;
     private final ObjectMapper mapper = new ObjectMapper();
 
     public OrderService(OrderRepository orderRepository,
@@ -96,7 +100,9 @@ public class OrderService {
                         FlashSaleService flashSaleService,
                         AddressRepository addressRepository,
                         PayoutSettlementRepository payoutSettlementRepository,
-                        CustomerNotificationService notificationService) {
+                        CustomerNotificationService notificationService,
+                        NotificationService adminNotifications,
+                        JdbcTemplate jdbcTemplate) {
         this.orderRepository = orderRepository;
         this.orderItemRepository = orderItemRepository;
         this.cartService = cartService;
@@ -107,6 +113,8 @@ public class OrderService {
         this.addressRepository = addressRepository;
         this.payoutSettlementRepository = payoutSettlementRepository;
         this.notificationService = notificationService;
+        this.adminNotifications = adminNotifications;
+        this.jdbcTemplate = jdbcTemplate;
     }
 
     /** Name and phone to pre-fill the checkout address form (keys: fullName, phone). */
@@ -376,13 +384,26 @@ public class OrderService {
             notificationService.createForOrder(order, "Cash payment received",
                     "Cash on delivery payment for order " + orderNumber + " was collected when it was delivered.");
         }
+        if (target.equals("DELIVERED")) {
+            long deliveredGross = items.stream().mapToLong(OrderItem::getLineTotal).sum();
+            adminNotifications.emit(
+                    1L, "ADMIN", sellerId, "PAYOUT", "PAYOUT_EARNINGS_PENDING", "ORDER", order.getId(),
+                    "PAYOUT:delivery:" + sellerId, "PAYOUT:delivery:" + sellerId + ":" + order.getId(),
+                    "Delivered order added to pending payout",
+                    "Seller #" + sellerId + " delivered order " + orderNumber + ". NPR "
+                            + String.format(Locale.ENGLISH, "%,d", deliveredGross)
+                            + " gross earnings were added to the current monthly payout batch. "
+                            + "The batch remains pending until its scheduled payout date.",
+                    null, null, 0);
+        }
     }
 
     /** Revenue, orders, product earnings and payouts for the last 6 months (delivered lines only). */
     @Transactional(readOnly = true)
     public SellerFinance sellerFinance(Long sellerId) {
         LocalDate today = LocalDate.now();
-        SellerFinance f = SellerFinance.blank(today, COMMISSION_RATE);
+        double commissionRate = currentCommissionRate();
+        SellerFinance f = SellerFinance.blank(today, commissionRate);
 
         YearMonth cur = YearMonth.from(today);
         YearMonth first = cur.minusMonths(SellerFinance.MONTHS - 1);
@@ -411,41 +432,93 @@ public class OrderService {
         for (int k = 0; k < SellerFinance.MONTHS; k++) f.orders[k] = orderIds.get(k).size();
 
         String currentPeriodCode = String.format("%d-%02d", cur.getYear(), cur.getMonthValue());
-        var currentSettlement = payoutSettlementRepository.findBySellerIdAndPeriod(sellerId, currentPeriodCode);
-        f.currentPeriodStatus = currentSettlement.isPresent()
-                && "PAID".equalsIgnoreCase(currentSettlement.get().getStatus()) ? "PAID" : "PENDING";
-        f.currentPeriodReference = currentSettlement.isPresent() && currentSettlement.get().getReference() != null
-                ? currentSettlement.get().getReference() : "";
+        List<PayoutSettlement> currentSettlements =
+                payoutSettlementRepository.findAllBySellerIdAndPeriodOrderByIdAsc(sellerId, currentPeriodCode);
+        long currentPaidGross = paidGross(currentSettlements);
+        f.currentPeriodPendingGross = Math.max(0, f.gross[SellerFinance.MONTHS - 1] - currentPaidGross);
+        f.currentPeriodPendingCommission = Math.round(f.currentPeriodPendingGross * commissionRate);
+        f.currentPeriodPendingNet = f.currentPeriodPendingGross - f.currentPeriodPendingCommission;
+        f.currentPeriodStatus = f.currentPeriodPendingGross > 0
+                ? "PENDING" : currentPaidGross > 0 ? "PAID" : "PENDING";
+        f.currentPeriodReference = f.currentPeriodStatus.equals("PAID")
+                ? latestPaidReference(currentSettlements) : "";
 
         // product-wise earnings, net of commission, best first
         for (SellerFinance.Earn e : byProduct.values()) {
-            e.amount = e.amount - Math.round(e.amount * COMMISSION_RATE);
+            e.amount = e.amount - Math.round(e.amount * commissionRate);
             f.earnings.add(e);
         }
         f.earnings.sort(Comparator.comparingLong((SellerFinance.Earn e) -> e.amount).reversed());
         if (f.earnings.size() > 6) f.earnings = new ArrayList<>(f.earnings.subList(0, 6));
 
-        // payouts: one per finished month that had sales, newest first
-        for (int k = SellerFinance.MONTHS - 2; k >= 0 && f.payouts.size() < 5; k--) {
+        // Show each actual settlement and any remaining balance as a pending monthly batch.
+        for (int k = SellerFinance.MONTHS - 2; k >= 0; k--) {
             if (f.gross[k] <= 0) continue;
             YearMonth ym = cur.minusMonths(SellerFinance.MONTHS - 1 - k);
             LocalDate payDay = SellerFinance.payoutDate(ym);
-
-            SellerFinance.Payout p = new SellerFinance.Payout();
-            p.period = SellerFinance.periodLabel(ym);
-            p.ref = "PAY-" + String.format("%d%02d", ym.getYear(), ym.getMonthValue());
-            p.date = payDay.format(java.time.format.DateTimeFormatter.ofPattern("MMM d", Locale.ENGLISH));
-            p.net = f.gross[k] - Math.round(f.gross[k] * COMMISSION_RATE);
-
             String periodCode = String.format("%d-%02d", ym.getYear(), ym.getMonthValue());
-            var settlement = payoutSettlementRepository.findBySellerIdAndPeriod(sellerId, periodCode);
-            p.paid = settlement.isPresent() && "PAID".equalsIgnoreCase(settlement.get().getStatus());
-            if (p.paid && settlement.get().getReference() != null && !settlement.get().getReference().isBlank()) {
-                p.ref = settlement.get().getReference();
+            List<PayoutSettlement> settlements =
+                    payoutSettlementRepository.findAllBySellerIdAndPeriodOrderByIdAsc(sellerId, periodCode);
+            long periodPaidGross = paidGross(settlements);
+
+            long pendingGross = Math.max(0, f.gross[k] - periodPaidGross);
+            if (pendingGross > 0) {
+                SellerFinance.Payout pending = new SellerFinance.Payout();
+                pending.period = SellerFinance.periodLabel(ym);
+                pending.ref = "Pending batch";
+                pending.date = payDay.format(java.time.format.DateTimeFormatter.ofPattern("MMM d", Locale.ENGLISH));
+                pending.net = pendingGross - Math.round(pendingGross * commissionRate);
+                pending.paid = false;
+                f.payouts.add(pending);
             }
-            f.payouts.add(p);
+
+            for (int index = settlements.size() - 1; index >= 0; index--) {
+                PayoutSettlement settlement = settlements.get(index);
+                if (!"PAID".equalsIgnoreCase(settlement.getStatus())) continue;
+
+                SellerFinance.Payout paid = new SellerFinance.Payout();
+                paid.period = SellerFinance.periodLabel(ym);
+                paid.ref = settlement.getReference() == null || settlement.getReference().isBlank()
+                        ? "Paid" : settlement.getReference();
+                paid.date = settlement.getSettledAt() == null
+                        ? payDay.format(java.time.format.DateTimeFormatter.ofPattern("MMM d", Locale.ENGLISH))
+                        : settlement.getSettledAt().format(java.time.format.DateTimeFormatter.ofPattern("MMM d", Locale.ENGLISH));
+                paid.net = settlement.getNetAmount() == null ? 0 : settlement.getNetAmount();
+                paid.paid = true;
+                f.payouts.add(paid);
+            }
+        }
+        if (f.payouts.size() > 5) {
+            f.payouts = new ArrayList<>(f.payouts.subList(0, 5));
         }
         return f;
+    }
+
+    private double currentCommissionRate() {
+        List<Double> configuredRates = jdbcTemplate.queryForList(
+                "SELECT commission_percent FROM commission_settings WHERE setting_key = ?",
+                Double.class, "platform");
+        return configuredRates.isEmpty() ? COMMISSION_RATE : configuredRates.get(0) / 100.0;
+    }
+
+    private static long paidGross(List<PayoutSettlement> settlements) {
+        return settlements.stream()
+                .filter(settlement -> "PAID".equalsIgnoreCase(settlement.getStatus()))
+                .map(PayoutSettlement::getGrossAmount)
+                .filter(java.util.Objects::nonNull)
+                .mapToLong(Long::longValue)
+                .sum();
+    }
+
+    private static String latestPaidReference(List<PayoutSettlement> settlements) {
+        for (int index = settlements.size() - 1; index >= 0; index--) {
+            PayoutSettlement settlement = settlements.get(index);
+            if ("PAID".equalsIgnoreCase(settlement.getStatus())
+                    && settlement.getReference() != null && !settlement.getReference().isBlank()) {
+                return settlement.getReference();
+            }
+        }
+        return "";
     }
 
     /** Customer-facing order status, worked out from all items (every seller). */

@@ -345,6 +345,11 @@ button, input {
     cursor: default;
 }
 
+.notification-filters { display:flex; gap:6px; padding:10px 18px 0; }
+.notification-filters button { border:1px solid #eee; background:#fff; border-radius:999px; padding:5px 10px; font-size:12px; cursor:pointer; }
+.notification-filters button.active { background:#a64b00; border-color:#a64b00; color:#fff; }
+.notification-load-more { display:block; width:calc(100% - 36px); margin:12px 18px; border:1px solid #ddd; background:#fff; border-radius:8px; padding:9px; cursor:pointer; }
+
 .notification-list {
     max-height: min(65vh, 420px);
     overflow-y: auto;

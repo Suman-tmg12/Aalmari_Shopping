@@ -81,8 +81,9 @@
     long commissionTotal = Math.round(grossTotal * commissionRate);
     long netTotal        = grossTotal - commissionTotal;
     long curGross        = grossByMonth[lastMonthIndex];
-    long curCommission   = Math.round(curGross * commissionRate);
-    long pendingPayout   = curGross - curCommission;
+    long pendingGross    = fin.currentPeriodPendingGross;
+    long pendingCommission = fin.currentPeriodPendingCommission;
+    long pendingPayout   = fin.currentPeriodPendingNet;
     int  curOrders       = ordersByMonth[lastMonthIndex];
 
     long prevGross  = lastMonthIndex > 0 ? grossByMonth[lastMonthIndex - 1] : 0;
@@ -807,6 +808,7 @@
 
                     <div class="fin-card">
                         <div class="fin-title">Payout history</div>
+                        <div class="muted-sm">Delivered earnings are grouped by month and stay Pending until the scheduled payout is confirmed by Aalmari.</div>
 
                         <div class="payout-current">
                             <div class="payout-current-top">
@@ -814,11 +816,14 @@
                                 <span class="pill <%= "PAID".equals(fin.currentPeriodStatus) ? "pill-active" : "pill-pending" %>"><%= "PAID".equals(fin.currentPeriodStatus) ? "Paid" : "Pending" %></span>
                             </div>
                             <div class="payout-current-bottom">
-                                <span>Gross: Rs <%= String.format("%,d", curGross) %></span>
-                                <span>Commission: Rs <%= String.format("%,d", curCommission) %></span>
-                                <strong>Net: Rs <%= String.format("%,d", pendingPayout) %></strong>
+                                <span>Gross awaiting payout: Rs <%= String.format("%,d", pendingGross) %></span>
+                                <span>Commission: Rs <%= String.format("%,d", pendingCommission) %></span>
+                                <strong>Net pending: Rs <%= String.format("%,d", pendingPayout) %></strong>
                                 <% if ("PAID".equals(fin.currentPeriodStatus) && !fin.currentPeriodReference.isEmpty()) { %>
                                     <span>Reference: <%= fin.currentPeriodReference %></span>
+                                <% } %>
+                                <% if (!"PAID".equals(fin.currentPeriodStatus)) { %>
+                                    <span>Scheduled release: <%= fin.nextPayoutDate %></span>
                                 <% } %>
                             </div>
                         </div>

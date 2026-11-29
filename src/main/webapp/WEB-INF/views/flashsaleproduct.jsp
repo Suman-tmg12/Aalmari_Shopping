@@ -52,6 +52,51 @@
                 box-sizing: border-box;
             }
         }
+
+        .go-to-store-btn, .ask-seller-btn {
+            width: 100%; height: 48px; border-radius: 8px; display: flex;
+            align-items: center; justify-content: center; gap: 8px;
+            text-decoration: none; font-size: 15px; font-weight: 700;
+            box-sizing: border-box; margin-top: 10px;
+        }
+        .go-to-store-btn { border: 1px solid #2e2e2e; background: #fff; color: #2e2e2e; }
+        .go-to-store-btn:hover { background: #f5f5f5; }
+        .ask-seller-btn { border: 0; background: #ff7b00; color: #fff; cursor: pointer; }
+        .ask-seller-btn:hover { background: #e66d00; }
+        .message-modal { position: fixed; inset: 0; z-index: 1000; display: none;
+            align-items: center; justify-content: center; padding: 20px;
+            background: rgba(15,23,42,.55); }
+        .message-modal.open { display: flex; }
+        .message-modal-card { position: relative; width: min(520px,100%); border-radius: 16px;
+            background: #fff; padding: 28px; box-shadow: 0 24px 60px rgba(15,23,42,.24);
+            max-height: 92vh; overflow-y: auto; box-sizing: border-box; }
+        .message-modal-close { position: absolute; top: 12px; right: 14px; border: 0;
+            background: none; font-size: 28px; cursor: pointer; color: #64748b; }
+        .message-modal-icon { width: 44px; height: 44px; border-radius: 50%;
+            display: inline-flex !important; align-items: center; justify-content: center;
+            background: #fff2e6; color: #ff7b00; }
+        .message-modal-card h2 { margin: 12px 0 6px; }
+        .message-modal-card p { color: #64748b; margin: 0 0 18px; }
+        .message-modal-card label { display: block; margin: 12px 0 6px; font-weight: 700; color: #334155; }
+        .message-modal-card input, .message-modal-card textarea { width: 100%; box-sizing: border-box;
+            border: 1px solid #dbe0e7; border-radius: 8px; padding: 12px; font: inherit; }
+        .message-modal-card textarea { min-height: 130px; resize: vertical; }
+        .message-modal-footer { display: flex; align-items: center; justify-content: space-between;
+            gap: 12px; margin-top: 12px; }
+        .message-modal-footer span { color: #94a3b8; font-size: 13px; }
+        .message-modal-footer button { border: 0; border-radius: 8px; background: #ff7b00;
+            color: #fff; padding: 12px 18px; font-weight: 700; cursor: pointer; }
+        .message-modal-footer button:disabled { opacity: .65; cursor: not-allowed; }
+        .customer-message-thread { display: none; flex-direction: column; gap: 8px;
+            max-height: 180px; overflow-y: auto; padding: 8px 0; }
+        .customer-message-bubble { max-width: 85%; border-radius: 10px; padding: 10px 12px;
+            background: #f1f5f9; }
+        .customer-message-bubble.seller-reply { align-self: flex-end; background: #fff2e6; }
+        .customer-message-bubble strong { display: block; font-size: 12px; }
+        .customer-message-bubble p { margin: 4px 0; color: #334155; white-space: pre-wrap; }
+        .customer-message-bubble span { font-size: 11px; color: #94a3b8; }
+        .message-error { min-height: 18px; color: #dc2626 !important; font-size: 13px; margin: 8px 0 0 !important; }
+        @media (max-width: 768px) { .message-modal { padding: 12px; } .message-modal-card { padding: 20px 16px; } }
     </style>
 </head>
 <body>
@@ -151,6 +196,23 @@
                         <div class="qty-note" style="color:#c2410c;font-weight:700">You cannot purchase a product that you sell.</div>
                     </c:if>
                 </div>
+
+                <c:if test="${not isOwner}">
+                    <a href="${pageContext.request.contextPath}/store/${product.sellerId}" class="go-to-store-btn">
+                        <span class="material-symbols-outlined">storefront</span>
+                        Go to Store
+                    </a>
+                    <button type="button" class="ask-seller-btn" id="openMessageModal">
+                        <span class="material-symbols-outlined">chat</span>
+                        Ask Seller
+                    </button>
+                </c:if>
+                <c:if test="${isOwner}">
+                    <a href="${pageContext.request.contextPath}/store/${product.sellerId}" class="go-to-store-btn">
+                        <span class="material-symbols-outlined">storefront</span>
+                        Go to Store
+                    </a>
+                </c:if>
             </div>
         </div>
 
@@ -244,6 +306,28 @@
     </c:if>
 
     <jsp:include page="/WEB-INF/components/footer.jsp" />
+
+    <!-- Seller message modal -->
+    <c:if test="${not isOwner}">
+    <div class="message-modal" id="sellerMessageModal">
+        <div class="message-modal-card">
+            <button type="button" class="message-modal-close" id="closeMessageModal" aria-label="Close">&times;</button>
+            <span class="message-modal-icon material-symbols-outlined">chat</span>
+            <h2>Ask the Seller</h2>
+            <p>Send a message about <strong><c:out value="${product.title}"/></strong>.</p>
+            <div class="customer-message-thread" id="customerMessageThread"></div>
+            <label for="messageSubject">Subject</label>
+            <input type="text" id="messageSubject" maxlength="120" value="Question about <c:out value="${product.title}"/>">
+            <label for="messageBody">Message</label>
+            <textarea id="messageBody" maxlength="2000" placeholder="Ask about availability, delivery, size, or product details..."></textarea>
+            <div class="message-modal-footer">
+                <span id="messageCharacterCount">0/2000</span>
+                <button type="button" id="sendMessageBtn">Send Message</button>
+            </div>
+            <p class="message-error" id="messageError"></p>
+        </div>
+    </div>
+    </c:if>
 
     <script>
         // ===== Mobile: keep the page below the fixed header (uses the header's real height) =====
@@ -339,13 +423,38 @@
             });
         }
 
-        // Claim Flash Deal: add to cart, then go to the cart page (change /cart if your route differs)
+        // Claim Flash Deal: same checkout flow as the Buy Now button on productDetail.jsp
         const claimBtn = document.querySelector('.buy-now-btn');
         if (claimBtn) {
-            claimBtn.addEventListener('click', function () {
-                addFlashItemToCart(claimBtn)
-                    .then(function () { window.location.href = '${pageContext.request.contextPath}/cart'; })
-                    .catch(function (e) { console.error('[flash cart] claim failed', e); });
+            claimBtn.addEventListener('click', async function () {
+                if (claimBtn.disabled) return;
+                const qty = Math.max(1, Math.min(
+                    parseInt(qtyInput ? qtyInput.max : '10', 10) || 10,
+                    parseInt(qtyInput ? qtyInput.value : '1', 10) || 1
+                ));
+                claimBtn.disabled = true;
+                claimBtn.textContent = 'Preparing checkout...';
+                try {
+                    const form = new URLSearchParams();
+                    form.append('productId', PRODUCT_ID);
+                    form.append('quantity', String(qty));
+                    const response = await fetch('${pageContext.request.contextPath}/checkout/buy-now', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                        body: form.toString()
+                    });
+                    const data = await response.json().catch(function () { return {}; });
+                    if (response.status === 401) {
+                        window.location.href = '${pageContext.request.contextPath}/login';
+                        return;
+                    }
+                    if (!response.ok) throw new Error(data.error || 'Could not start checkout.');
+                    window.location.href = '${pageContext.request.contextPath}' + data.redirect;
+                } catch (error) {
+                    alert(error.message);
+                    claimBtn.disabled = false;
+                    claimBtn.textContent = 'Claim Flash Deal';
+                }
             });
         }
 
@@ -491,6 +600,117 @@
             window.addEventListener('resize', () => { if (!expanded) applyCollapsed(); });
             applyCollapsed();
         }
+
+        // ===== Seller message modal: open/close =====
+        const openMessageModal = document.getElementById('openMessageModal');
+        const closeMessageModal = document.getElementById('closeMessageModal');
+        const sellerMessageModal = document.getElementById('sellerMessageModal');
+        if (openMessageModal && closeMessageModal && sellerMessageModal) {
+            openMessageModal.addEventListener('click', function () {
+                sellerMessageModal.classList.add('open');
+            });
+            closeMessageModal.addEventListener('click', function () {
+                sellerMessageModal.classList.remove('open');
+            });
+            // Close modal if clicking outside of the card
+            sellerMessageModal.addEventListener('click', function (e) {
+                if (e.target === sellerMessageModal) {
+                    sellerMessageModal.classList.remove('open');
+                }
+            });
+        }
+
+        // ===== Seller message: open, load thread, and send =====
+        const messageModal = document.getElementById('sellerMessageModal');
+        const messageBody = document.getElementById('messageBody');
+        const messageSubject = document.getElementById('messageSubject');
+        const messageCharacterCount = document.getElementById('messageCharacterCount');
+        const sendMessageBtn = document.getElementById('sendMessageBtn');
+        const messageError = document.getElementById('messageError');
+        const customerMessageThread = document.getElementById('customerMessageThread');
+
+        function escapeMessageText(value) {
+            return String(value == null ? '' : value).replace(/[&<>"']/g, function (c) {
+                return ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":"&#39;" })[c];
+            });
+        }
+
+        function loadCustomerMessages() {
+            if (!customerMessageThread) return;
+            fetch('${pageContext.request.contextPath}/api/products/' + PRODUCT_ID + '/messages/thread')
+                .then(function (response) { if (!response.ok) throw new Error('Unable to load replies'); return response.json(); })
+                .then(function (items) {
+                    if (!items || items.length === 0) {
+                        customerMessageThread.innerHTML = '';
+                        customerMessageThread.style.display = 'none';
+                        return;
+                    }
+                    customerMessageThread.style.display = 'flex';
+                    customerMessageThread.innerHTML = items.map(function (item) {
+                        return '<div class="customer-message-bubble ' + (item.seller ? 'seller-reply' : 'customer-message') + '">' +
+                            '<strong>' + escapeMessageText(item.seller ? 'Seller' : 'You') + '</strong>' +
+                            '<p>' + escapeMessageText(item.text) + '</p>' +
+                            '<span>' + escapeMessageText(item.time) + '</span></div>';
+                    }).join('');
+                    customerMessageThread.scrollTop = customerMessageThread.scrollHeight;
+                }).catch(function () { customerMessageThread.innerHTML = ''; });
+        }
+
+        if (openMessageModal && messageModal) {
+            openMessageModal.addEventListener('click', function () {
+                <c:choose>
+                    <c:when test="${empty sessionScope.userId}">
+                        window.location.href = '${pageContext.request.contextPath}/login';
+                    </c:when>
+                    <c:otherwise>
+                        messageModal.classList.add('open');
+                        loadCustomerMessages();
+                        if (messageBody) messageBody.focus();
+                    </c:otherwise>
+                </c:choose>
+            });
+        }
+        if (closeMessageModal && messageModal) closeMessageModal.addEventListener('click', function () {
+            messageModal.classList.remove('open');
+            if (messageError) messageError.textContent = '';
+        });
+        if (messageModal) messageModal.addEventListener('click', function (event) {
+            if (event.target === messageModal) {
+                messageModal.classList.remove('open');
+                if (messageError) messageError.textContent = '';
+            }
+        });
+        if (messageBody && messageCharacterCount) messageBody.addEventListener('input', function () {
+            messageCharacterCount.textContent = messageBody.value.length + '/2000';
+        });
+
+        if (sendMessageBtn) sendMessageBtn.addEventListener('click', function () {
+            var subject = messageSubject ? messageSubject.value.trim() : '';
+            var body = messageBody ? messageBody.value.trim() : '';
+            if (!body) { messageError.textContent = 'Write a message before sending.'; return; }
+            sendMessageBtn.disabled = true;
+            sendMessageBtn.textContent = 'Sending...';
+            messageError.textContent = '';
+            fetch('${pageContext.request.contextPath}/api/products/' + PRODUCT_ID + '/messages', {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ subject: subject, body: body })
+            }).then(function (response) {
+                return response.json().catch(function () { return {}; }).then(function (data) {
+                    if (!response.ok) throw new Error(data.error || 'Unable to send message.');
+                    return data;
+                });
+            }).then(function (data) {
+                messageBody.value = '';
+                if (messageCharacterCount) messageCharacterCount.textContent = '0/2000';
+                loadCustomerMessages();
+                messageError.textContent = data.message || 'Your message was sent to the seller.';
+            }).catch(function (error) {
+                messageError.textContent = error.message;
+            }).finally(function () {
+                sendMessageBtn.disabled = false;
+                sendMessageBtn.textContent = 'Send Message';
+            });
+        });
     </script>
 </body>
 </html>

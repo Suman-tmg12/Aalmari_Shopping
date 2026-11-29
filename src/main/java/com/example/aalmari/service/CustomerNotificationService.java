@@ -24,13 +24,16 @@ public class CustomerNotificationService {
     private final CustomerNotificationRepository notificationRepository;
     private final OrderRepository orderRepository;
     private final OrderItemRepository orderItemRepository;
+    private final NotificationService notificationService;
 
     public CustomerNotificationService(CustomerNotificationRepository notificationRepository,
                                        OrderRepository orderRepository,
-                                       OrderItemRepository orderItemRepository) {
+                                       OrderItemRepository orderItemRepository,
+                                       NotificationService notificationService) {
         this.notificationRepository = notificationRepository;
         this.orderRepository = orderRepository;
         this.orderItemRepository = orderItemRepository;
+        this.notificationService = notificationService;
     }
 
     @Transactional
@@ -65,6 +68,17 @@ public class CustomerNotificationService {
         notification.setMessage(message);
         notification.setOrderId(order.getId());
         notificationRepository.save(notification);
+
+        // Keep the high-volume notification table synchronized with existing order workflows.
+        notificationService.emit(
+                user.getId(), audience, null,
+                "ORDER", title.toUpperCase(java.util.Locale.ROOT).replace(' ', '_'),
+                "ORDER", order.getId(),
+                audience + ":ORDER:" + order.getId(),
+                audience + ":ORDER:" + order.getId() + ":" + notification.getId(),
+                title, message,
+                audience.equals("SELLER") ? "/SellerDashboard?tab=orders" : "/myprofile?tab=orders",
+                null, 30);
     }
 
     @Transactional
@@ -123,6 +137,7 @@ public class CustomerNotificationService {
     @Transactional
     public void markAllRead(Long userId, String audience) {
         notificationRepository.markAllRead(userId, audience, LocalDateTime.now());
+        notificationService.markSeen(userId, audience.equals("SELLER") ? "VENDOR" : "CUSTOMER");
     }
 
     private static Item toItem(CustomerNotification notification) {

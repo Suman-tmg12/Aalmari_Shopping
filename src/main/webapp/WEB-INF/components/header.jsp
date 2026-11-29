@@ -106,7 +106,7 @@
                 <div class="notification-container">
                     <button type="button" class="icon-link notification-trigger" id="notificationTrigger"
                             aria-label="Notifications" aria-expanded="false" aria-controls="notificationPanel"
-                            data-api-url="${pageContext.request.contextPath}/api/customer-notifications"
+                            data-api-url="${pageContext.request.contextPath}/api/notifications"
                             data-orders-url="${pageContext.request.contextPath}/myprofile?tab=orders">
                         <span class="material-symbols-outlined icon-item" aria-hidden="true">notifications</span>
                         <span class="cart-badge notification-badge" id="notificationBadge" hidden>0</span>
@@ -116,9 +116,14 @@
                             <h2>Notifications</h2>
                             <button type="button" class="notification-mark-all" id="notificationMarkAll">Mark all read</button>
                         </div>
+                        <div class="notification-filters" id="notificationFilters">
+                            <button type="button" data-filter="all" class="active">All</button>
+                            <button type="button" data-filter="unread">Unread</button>
+                        </div>
                         <div class="notification-list" id="notificationList" aria-live="polite">
                             <p class="notification-state">Loading notifications…</p>
                         </div>
+                        <button type="button" class="notification-load-more" id="notificationLoadMore" hidden>Load more</button>
                     </section>
                 </div>
             </c:if>
